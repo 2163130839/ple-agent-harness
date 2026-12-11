@@ -1,0 +1,8 @@
+name: tao-chen-ple
+model_api: openai-compatible/gpt-6.2-astra # Local-dev placeholder; change to google-cloud/<id> before submitting.
+install: >-
+  uv venv --python 3.12 /opt/harness/venv
+  && uv pip install --python /opt/harness/venv/bin/python -r {src}/requirements.txt
+serve: /opt/harness/venv/bin/python {src}/serve.py
+env:
+  LOG_LEVEL: "info"

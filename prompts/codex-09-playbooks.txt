@@ -1,0 +1,41 @@
+You are expanding the playbook system of an already-verified agent harness. Work in:
+  /home/hatch/workspace/competitions/enterprise-2026-apikeycasa/works/competitions-2027/ple-agent-harness
+Use the venv .venv-mock (Python 3.12, websockets==15.0.1 installed). Verify with:
+  .venv-mock/bin/python -m py_compile mvp/*.py mvp/tests/*.py
+  .venv-mock/bin/python tests/mock_evaluator.py   (run from the mvp/ directory; currently 15/15 pass in ~20 s)
+
+FIRST, read these files (learning only — structure/method, never copy text, brand, images or code):
+  - ../payathon-2026/leaderboard-study/catalog.md
+  - ../payathon-2026/08-official-site-design-teardown.md and ../payathon-2026/design-language-demo.html
+  This call is pure harness engineering, so skim them briefly, then do the work below.
+
+THEN read:
+  - 04-hardening-plan.md §3 (playbook expansion spec — the whole section, including §3.4 two-level routing)
+  - mvp/harness.py (focus: `PLAYBOOK_KEYWORDS`, `_select_playbook`, `_plan`, `_task_prompt`, `SYSTEM_PROMPT`; modify ONLY mvp/harness.py in this call)
+  - mvp/digest.py (only to know what digest features exist for routing signals: file inventory, text/table contents, DXF census, PDF section)
+
+CURRENT STATE (independently verified by the coordinator): mock suite 15/15 pass (memo, T1–T4, F1–F10) on websockets 15.0.1.
+
+YOUR TASK — implement 04-hardening-plan.md §3 in `mvp/harness.py`:
+
+1. `calculation` full playbook (§3.1):
+   - Routing signals (in addition to the existing keywords): digest contains load/quantity tables (`.csv` headers containing load/pressure/current/voltage/settle etc.) OR the instruction contains a calculation verb (calculate/compute/size/check) plus a number.
+   - Write the full playbook steps into the model prompt (via `_task_prompt` and/or `SYSTEM_PROMPT`): copy input values from the digest with value + unit + source file (never "typical values"; missing inputs must be stated as not provided, never invented); write a calculation script (`calc.py`, explicit formulas, explicit unit conversions, per-input source comments), run it in the container, write `/app/results.csv` (columns: quantity, value, unit, source); write `/app/calculation.md` with the six-section skeleton `# Calculation book` / `## Inputs` / `## Method` / `## Calculations` (explicit binary equations `a op b = c` for the independent recheck) / `## Results` / `## Constraint check` / `## Notes`; self-check via independent recheck script, per-constraint numeric comparison, non-empty files.
+
+2. `memo` full playbook (§3.2):
+   - Routing signals: instruction contains memo/memorandum/verify/issue/review and the digest has no calculation-dominant table.
+   - Write the full playbook steps into the model prompt: conclusion first (one sentence: met/not met + key number), then evidence; every conclusion traced to a source (digest filename + line/table name), no unsourced assertions; deliverable `/app/memo.md` (or the instruction-specified path) with structure To/From/Date/Subject header → Conclusion → Basis (per-item evidence + numbers) → Attachments (list) → Open items (honest statement of unfinished items); self-check: conclusion numbers match digest numbers item by item, every attachment file exists, file non-empty.
+   - `final_message` must restate the conclusion and paths, not just "done" (this is rubric-scored by an LLM judge reading final_message + files). Make sure `_final_message` already does this — if it does not, fix it.
+
+3. The other three playbooks (§3.3) as outlines: `drawing-revision` (change notes + comment-handling table + drawing index; self-check: every comment has a disposition, indexed files exist), `model-build` (component list + geometry script + clash self-check; component count > 0, list matches script output), `review-response` (item-by-item check table + conclusion + to-dos; self-check: no unanswered comment, evidence paths exist). Keep them as skeletons that run, to be expanded after dev measurements.
+
+4. Two-level routing (§3.4):
+   - Replace the current pure keyword-count `_select_playbook` with two levels: (1) keywords + digest features (`.dxf`/`.ifc` present → drawing-revision/model-build direction; load/quantity table + calculation verb → calculation; review/comment files → review-response); (2) write the first-choice result into the model prompt so the model confirms or corrects it, and log both the first choice and the final choice with `send_log` (routing errors must be traceable).
+   - Keep the zero-hit default (`memo`) behavior.
+   - `_select_playbook` will need the digest: change its signature to accept the digest text (and update its caller in `_plan`/`run_session` accordingly).
+
+5. `_plan` deliverable-path extraction (04 §5 item 4, done together with the playbook work): the current regex only catches absolute paths. Add a relative-path pattern (extension-bearing `xxx/yyy.ext` and bare `xxx.ext`, excluding URLs and already-caught absolute paths) and join with the workdir into absolute paths.
+
+VERIFY by running the full suite yourself with `.venv-mock/bin/python tests/mock_evaluator.py` (from mvp/) plus `py_compile`. All 15 scenarios must still PASS. If a scenario fails, debug it: first determine whether the failure is in the new playbook code or in the test — fix the right side, re-run. Do NOT weaken any test assertion to make a test pass, and do NOT change the 80% deadline rule, `MAX_MODEL_TURNS`, or the retry policy.
+
+Report at the end: what changed in each playbook, how two-level routing works, the relative-path extraction change, and the full 15-scenario result with total runtime.

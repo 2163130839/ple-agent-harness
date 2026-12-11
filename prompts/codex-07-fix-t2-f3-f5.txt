@@ -1,0 +1,45 @@
+You are fixing three failing mock scenarios in an already-written test file plus two small, precisely specified harness behaviors. Work in:
+  /home/hatch/workspace/competitions/enterprise-2026-apikeycasa/works/competitions-2027/ple-agent-harness
+Use the venv .venv-mock (Python 3.12, websockets==15.0.1 installed). Run tests with:
+  .venv-mock/bin/python -m py_compile mvp/*.py mvp/tests/*.py
+  .venv-mock/bin/python tests/mock_evaluator.py   (run from the mvp/ directory)
+
+FIRST, read these files (learning only — structure/method, never copy text, brand, images or code):
+  - ../payathon-2026/leaderboard-study/catalog.md
+  - ../payathon-2026/08-official-site-design-teardown.md and ../payathon-2026/design-language-demo.html
+  This call is pure test/harness repair, so skim them briefly, then do the work below.
+
+THEN read:
+  - mvp/tests/mock_evaluator.py (10 scenarios: memo baseline, T1–T4, F1–F5; currently 7/10 pass)
+  - mvp/harness.py (focus: `_constraint_checks` stop_words, `_act`, `run_session` ending and TaskCancelled handling)
+  - mvp/model_client.py (focus: `_complete_sync` retry loop, `ModelError`)
+  - 04-hardening-plan.md §2.2 (T2), §2.3 (F3, F5)
+
+CURRENT STATE (independently verified by the coordinator, not just Codex):
+- Suite result: 7/10 pass, 46 s. PASS: memo, T1, T3, T4, F1, F2, F4.
+- FAIL T2 `footing-settlement-lite`: `AssertionError: upper-bound settlement constraint did not pass re-read`.
+- FAIL F3 `F3-cancel-digest`: `ConnectionClosedOK: received 1000 (OK); then sent 1000 (OK)`.
+- FAIL F5 `F5-agent-timeout`: `AssertionError: F5 expected done with the best summary, got 'error' after 6.57s: ModelError: Model request failed after 5 attempts: timed out`.
+
+YOUR TASK — make all 10 scenarios pass. Do the three fixes below, in this order. Do NOT add F6–F10 (separate later call). Do NOT touch protocol.py, digest.py, serve.py.
+
+FIX 1 — T2 (harness, `mvp/harness.py` `_constraint_checks`):
+- Root cause (verified): the instruction sentence "State whether the predicted 41 mm settlement is within the 50 mm limit." triggers the required-phrase check; the word "whether" is treated as a required term, but the memo honestly does not contain "whether", so the check FAILs.
+- Fix: add interrogative/function words to the `stop_words` set in `_constraint_checks`: "whether", "if", "how", "what", "when", "where", "which", "whose", "whom". Nothing else in that function changes.
+- This is a heuristic fix for realistic phrasing ("State whether...", "Verify whether..."); keep the rest of the required-phrase logic identical.
+
+FIX 2 — F3 (mock evaluator race, `mvp/tests/mock_evaluator.py` only):
+- Root cause (verified): the evaluator's `run()` loop answers each request inline. In F3 the digest `find` reply is delayed 0.8 s (`delay_digest_reply`) while the cancel arrives at 0.5 s; the harness correctly sends `done` and closes the connection, but the evaluator is still blocked inside `_answer` and then tries to send the now-stale exec result on the closed connection, raising `ConnectionClosedOK`.
+- Fix: restructure the evaluator's request handling so answering does not block receiving. When a request frame arrives, start `_answer` as an `asyncio` task and keep receiving in the main loop. If a terminal frame (`done`/`error`) arrives first, cancel the pending answer task and return with the terminal state. If the answer task finishes first and no terminal frame has arrived, send its result. If sending the result raises `ConnectionClosedOK`/`ConnectionClosedError`, treat it as "harness already terminated", try one non-blocking receive for a terminal frame if available, and return the terminal state if one arrives (otherwise record the terminal type from what was seen; do NOT raise).
+- Keep all other evaluator behavior identical (cancel task, repair-cancel detection, `_translate_command` order, per-scenario assertions). F3's assertions stay as written: terminal `done`, cancel sent, honest best-summary in final_message, elapsed <= 10 s, 0 model calls.
+
+FIX 3 — F5 (harness graceful timeout, `mvp/harness.py`):
+- Root cause (verified): with `agent_timeout_sec=8` and a model that sleeps 20 s, `_act` raises `ModelError` (after the client's retries) and `run_session` sends `error` because no deliverable was verified. The specified behavior (04-hardening-plan.md §2.3 F5) is: the harness wraps up at ~80% of budget with `done` and the best summary.
+- Fix (two parts, both in `mvp/harness.py`):
+  a. In `_act`: catch `ModelError` (import it from `model_client`) around the `_await_model_or_cancel` call. If the deadline is effectively reached (`deadline - time.monotonic() <= 1`), break out of the act loop gracefully (set `state["budget_reached"] = True` first) instead of propagating. If time remains, re-raise as before.
+  b. In `run_session`: initialize `state["budget_reached"] = False`. At the ending, if there are verified deliverables, send `done` as now. Else if `state["budget_reached"]` is True, send `done` with the best summary (model summary or best summary) plus a short note that the agent time budget was reached — do NOT send `error` in this case. All other paths (early model failure with time remaining, other exceptions) keep their current behavior.
+- Do NOT change the 80% deadline rule, `MAX_MODEL_TURNS`, or the retry policy in `model_client.py`.
+
+VERIFY by running the full suite yourself with `.venv-mock/bin/python tests/mock_evaluator.py` (from mvp/) plus `py_compile`. All 10 scenarios must PASS. If a scenario still fails, debug it the same way: first determine whether the failure is in the test or in the harness, fix the right side, re-run. Do not weaken any assertion to make a test pass (no changing expected values, no deleting assertions, no loosening thresholds).
+
+Report at the end: per-scenario PASS/FAIL, total runtime, and for each fix a one-line description of what changed and where.

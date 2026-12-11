@@ -1,0 +1,37 @@
+You are extending an already-verified mock test suite with five more scenarios. Work in:
+  /home/hatch/workspace/competitions/enterprise-2026-apikeycasa/works/competitions-2027/ple-agent-harness
+Use the venv .venv-mock (Python 3.12, websockets==15.0.1 installed). Run tests with:
+  .venv-mock/bin/python -m py_compile mvp/*.py mvp/tests/*.py
+  .venv-mock/bin/python tests/mock_evaluator.py   (run from the mvp/ directory)
+
+FIRST, read these files (learning only — structure/method, never copy text, brand, images or code):
+  - ../payathon-2026/leaderboard-study/catalog.md
+  - ../payathon-2026/08-official-site-design-teardown.md and ../payathon-2026/design-language-demo.html
+  This call is pure test engineering, so skim them briefly, then do the work below.
+
+THEN read:
+  - 04-hardening-plan.md §2.3 (F6–F10 spec only) and §2.4 (coverage table)
+  - mvp/tests/mock_evaluator.py (currently 10 scenarios, all PASS — memo, T1–T4, F1–F5; do NOT change their behavior or assertions)
+  - mvp/protocol.py (the code F6–F9 test — read only, DO NOT modify any file except mvp/tests/mock_evaluator.py in this call)
+  - mvp/digest.py (the code F10 tests — read only)
+
+CURRENT STATE (independently verified by the coordinator): 10/10 scenarios pass in ~25 s on websockets 15.0.1.
+
+YOUR TASK — add scenarios F6–F10 exactly per 04-hardening-plan.md §2.3, bringing the suite to 15 scenarios (memo + T1–T4 + F1–F10):
+
+- F6 `concurrency-limit`: protocol unit test, NOT an agent loop. Directly drive `TaskClient`: send 8 concurrent `exec` calls (`asyncio.gather`), then a 9th. Assert all 8 complete and the 9th only executes after one of the 8 finishes (prove with the fake evaluator's request receipt timestamps, not by assumption). The fake evaluator must record a receive timestamp per request. Note the agent loop itself only sends one tool call per turn, so this cannot be tested through the loop.
+- F7 `oversize-frame-rejected`: call `client.write_file` directly with >10 MB of content. Assert `ProtocolError` is raised BEFORE sending and the evaluator received zero frames for it (count 0).
+- F8 `nul-frame-rejected`: construct an `exec` command containing `\x00`. Assert `ProtocolError` is raised before sending.
+- F9 `mcp-http-flow`: start a local Streamable HTTP fake MCP server in the test (endpoints `initialize` → `notifications/initialized` → `tools/list` → `tools/call`; return a fixed `Mcp-Session-Id`; a second request must carry back that same id). The task message carries `mcp_servers=[{"name":"apps","url":"http://127.0.0.1:<port>/mcp/"}]`; the fake model issues one `http` tool call. Assert `result.ok`, the session id was reused (fake server saw 2 requests carrying the same id), and a separate illegal-URL `http` call raises `ProtocolError`.
+- F10 `digest-boundaries`: three small cases, each a separate digest run: (a) empty workdir — digest contains "no files found" and does not crash; (b) a 250 KB CSV (over the 200 KB `TABLE_TEXT_LIMIT`) — it appears in the inventory but its content is NOT inlined in full; (c) a DXF with 3 layers, 2 blocks, at least 1 label per layer — the digest census lists all three layers and both blocks. Assert each case's output matches.
+
+RULES:
+- Each scenario is independent (own temp workdir, own fake-model server, own evaluator, own assertions) and prints `PASS <name>` / `FAIL <name> <reason>` like the existing ones; the suite exits non-zero if any scenario fails.
+- `FakeModelHandler.calls` is a class variable: reset it at the start of EVERY scenario.
+- Keep `_translate_command` replacement order EXACTLY as-is (virtual workdir first, then helper path, then /app).
+- Scenario task instructions must be SIMPLIFIED SIMULATED tasks (numbers and files invented by you). NEVER use real dev-task content and NEVER hard-code real task answers.
+- Do NOT modify harness.py, protocol.py, model_client.py, digest.py, serve.py in this call. If a scenario fails and you believe the failure is a harness/protocol bug, leave that scenario failing, report the evidence precisely (exact assertion + output), and move on. Do NOT weaken any assertion to make a test pass.
+
+VERIFY by running the full suite yourself with `.venv-mock/bin/python tests/mock_evaluator.py` (from mvp/) plus `py_compile`. All 15 scenarios must PASS (or any failure must be reported with harness-bug evidence as above).
+
+Report at the end: per-scenario PASS/FAIL for F6–F10 (and confirmation the previous 10 still pass), total runtime, and any harness-bug evidence found.

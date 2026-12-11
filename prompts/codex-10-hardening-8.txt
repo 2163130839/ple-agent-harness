@@ -1,0 +1,31 @@
+You are implementing eight hardening items in an already-verified agent harness. Work in:
+  /home/hatch/workspace/competitions/enterprise-2026-apikeycasa/works/competitions-2027/ple-agent-harness
+Use the venv .venv-mock (Python 3.12, websockets==15.0.1 installed). Verify with:
+  .venv-mock/bin/python -m py_compile mvp/*.py mvp/tests/*.py
+  .venv-mock/bin/python tests/mock_evaluator.py   (run from the mvp/ directory; currently 15/15 pass in ~36 s)
+
+FIRST, read these files (learning only — structure/method, never copy text, brand, images or code):
+  - ../payathon-2026/leaderboard-study/catalog.md
+  - ../payathon-2026/08-official-site-design-teardown.md and ../payathon-2026/design-language-demo.html
+  This call is pure harness hardening, so skim them briefly, then do the work below.
+
+THEN read:
+  - 04-hardening-plan.md §5 (the eight items — all of them) and the implementation brief at works/competitions-2027/ple-hardening-implementation-brief.md §5 (verified landing points for each item)
+  - mvp/harness.py (items 1, 4, 8), mvp/model_client.py (items 2, 5, 6), mvp/digest.py (items 3, 7)
+
+CURRENT STATE (independently verified by the coordinator): mock suite 15/15 pass on websockets 15.0.1; playbooks expanded (calculation/memo full, three outlines, two-level routing with model confirmation, relative-path extraction).
+
+YOUR TASK — implement all eight items from 04-hardening-plan.md §5, one by one. For each item, either fix it or, if it cannot be fixed, write down the reason and the alternative in your report (do NOT silently skip one):
+
+1. Verify has no deadline guard (`mvp/harness.py`, `run_session` + `_verify`): before verify, compute remaining time; if < 60 s, skip repair and finish with the best current result via `done`. Also check remaining time before each `exec` inside `_verify`. Note: the existing repair gate is "remaining > 5 s" — change it to the 60 s rule (this supersedes the 5 s gate).
+2. Model streaming read has no timeout guard (`mvp/model_client.py`, `_stream_once`): in the read loop, check `time.monotonic()` on every received chunk; if past the deadline, raise `ModelStreamError` (flows into the existing retry/discard logic). Note: `timeout_sec` is currently only passed to `opener.open`; the per-line reads have no upper bound.
+3. Digest IFC has inventory only, no census (`mvp/digest.py`): scan IFC STEP text with regexes, count by entity type (e.g. `IFCWALL`, `IFCPIPESEGMENT`, `IFCCABLECARRIERSEGMENT`) and extract attributes (`Name`, `OverallHeight`, etc.) into the digest, like the existing DXF census. Files > 10 MB: stream-count only, do not read fully. Standard library only.
+4. Deliverable-path extraction only accepts absolute paths: already done in the playbook round (relative-path pattern in `_plan`). VERIFY it is present and correct; if it is missing or broken, fix it. Do not duplicate the work.
+5. `max_tokens` hard-coded to 32000 (`mvp/model_client.py`): make it an environment variable, default 32000.
+6. `stream_options: {"include_usage": True}` compatibility (`mvp/model_client.py`): on HTTP 400, if the error message points at `stream_options`, retry once without that field (the ONLY 400 that may be retried; all other 400s still do not retry). Log the retry.
+7. Digest large-table truncation has no notice (`mvp/digest.py`, `render_digest`): for text/table files >= 200 KB, add a line under that file in the digest (line count, size, reason it was not fully inlined) and suggest the model use `exec` (e.g. `head`/`awk`) to read parts on demand. Note: `_collect_digest` sets content None for such files and `render_digest` currently skips them silently.
+8. Cancel may lose the `usage` frame (`mvp/harness.py`, `_await_model_or_cancel`): on the cancel path, if partial usage was already collected, still attempt to send one `usage` frame (best-effort, ignore failures). Note: the usage callback in `complete()` does not run after cancellation.
+
+VERIFY by running the full suite yourself with `.venv-mock/bin/python tests/mock_evaluator.py` (from mvp/) plus `py_compile`. All 15 scenarios must still PASS. Where an item needs its own test, add a focused check: for item 3, verify with a small synthetic IFC file through `digest.py` directly; for item 7, verify with a >200 KB CSV through `digest.py` directly; for items 1, 2, 5, 6, 8, verify by targeted in-process checks (not by weakening the suite). Do NOT weaken any existing test assertion to make a test pass, and do NOT change the 80% deadline rule, `MAX_MODEL_TURNS`, or the retry policy (except item 6's single documented exception).
+
+Report at the end: per-item result (fixed / verified-present / not fixed with reason + alternative), the full 15-scenario result with total runtime, and the results of the targeted checks for items 3 and 7.

@@ -1,0 +1,46 @@
+You are implementing a focused extension of an existing, already-verified test file. Work in:
+  /home/hatch/workspace/competitions/enterprise-2026-apikeycasa/works/competitions-2027/ple-agent-harness
+Use the venv .venv-mock (Python 3.12, websockets==15.0.1 installed). Run tests with:
+  .venv-mock/bin/python -m py_compile mvp/*.py mvp/tests/*.py
+  .venv-mock/bin/python mvp/tests/mock_evaluator.py
+(inside mvp/ the test is run as `.venv-mock/bin/python tests/mock_evaluator.py` from the mvp dir.)
+
+FIRST, read these files (learning only — structure/method, never copy text, brand, images or code):
+  - ../payathon-2026/leaderboard-study/catalog.md
+  - ../payathon-2026/08-official-site-design-teardown.md and ../payathon-2026/design-language-demo.html
+  This call is pure test engineering, so skim them briefly, then do the work below.
+
+THEN read:
+  - 04-hardening-plan.md section 2 (Mock expansion spec, T1–T4 and F1–F5 only — F6–F10 are a separate later call, do NOT do them now)
+  - mvp/tests/mock_evaluator.py (the existing single-scenario file, currently PASS)
+  - mvp/harness.py, mvp/protocol.py (the code under test — read only, DO NOT modify any file except mvp/tests/mock_evaluator.py in this call)
+
+CURRENT STATE (verified): the existing single memo scenario passes on websockets 15.0.1
+(`.venv-mock/bin/python tests/mock_evaluator.py` prints PASS, exit 0, ~1 s).
+
+YOUR TASK — extend the mock evaluator from 1 scenario to 6 (existing memo + T1–T4 + F1–F5):
+
+1. Restructure `mvp/tests/mock_evaluator.py` into a scenario runner:
+   - Each scenario is an independent run: its own temp workdir, its own fake-model HTTP server (its own FakeModelHandler subclass or a parameterised handler with per-scenario script), its own fake evaluator instance, its own assertions.
+   - `FakeModelHandler.calls` is a CLASS variable: reset it at the start of EVERY scenario, otherwise the counter pollutes across scenarios.
+   - Keep `_translate_command` replacement order EXACTLY as-is (virtual workdir first, then helper path, then /app). A previous bug came from getting this order wrong.
+   - Each scenario prints `PASS <name>` or `FAIL <name> <reason>`; the runner exits non-zero if any scenario fails. Keep the existing memo scenario as scenario 0 with its current assertions.
+
+2. Add the four discipline scenarios exactly per 04-hardening-plan.md §2.2 (fixtures, fake-model call sequences, assertions):
+   - T1 `wind-diaphragm-shear-lite` (structural/calculation): loads.csv (wall 1.2 kPa, roof 0.9 kPa), roof-plan.txt (diaphragm 60 m x 30 m, two shear walls); 5 fake-model calls; assert done, both deliverables non-empty, calculation.md contains a rechecked equation, final_message contains both paths, NO repair round (model calls == 5).
+   - T2 `footing-settlement-lite` (civil/memo): borehole-log.csv (clay 4 m, compression index 0.35), settlement-table.txt (12/25/41 mm); 3 calls; assert done, memo.md contains `41 mm` and `50 mm`.
+   - T3 `lv-cable-sizing-lite` (electrical/calculation + REAL repair branch): cable-table.csv (120/180/240 A, 45/60/80 m, 3% drop limit); fake-model FIRST writes basis.md with a deliberately WRONG equation (e.g. `240 * 0.05 = 13`) so independent recheck FAILS, then a repair round rewrites it correctly; assert the repair round actually happened (model calls > 4), final done, final recheck PASS, final basis.md contains the correct equation.
+   - T4 `heat-rejection-lite` (mechanical/memo + PDF branch): lcc-table.csv (option A $1,240,000, B $1,180,000 over 20 years); a minimal VALID PDF file as `existing-plant.pdf` (one text page); 3 calls; assert done, lcc-memo.md non-empty, and digest.md contains a PDF section (either extracted text or an explicit note when pdftotext is absent — exactly one of the two must appear).
+
+3. Add fault-injection scenarios F1–F5 exactly per 04-hardening-plan.md §2.3:
+   - F1 model HTTP 500 twice then recovers: assert final done, no ModelError.
+   - F2 model HTTP 400 always: assert harness sends `error` (not done), model attempted exactly 1 time, process exits cleanly.
+   - F3 cancel during digest phase: evaluator sends `cancel` 0.5 s after the task; assert `done` within 10 s with an honest best-summary, exit 0.
+   - F4 cancel during T3's repair round: assert `done` within 10 s, already-written deliverables still present in the workdir.
+   - F5 agent timeout: `agent_timeout_sec=8`, fake model sleeps 20 s per call; assert harness wraps up at ~80% of budget (~6.4 s) with `done` and best summary, without the evaluator killing it first.
+
+4. Scenario task instructions must be SIMPLIFIED SIMULATED tasks (shapes like dev-set tasks, numbers and files invented by you). NEVER use real dev-task content and NEVER hard-code real task answers.
+
+5. Verify by running the full suite yourself with `.venv-mock/bin/python tests/mock_evaluator.py` (from mvp/) and `py_compile`. All 6 scenarios must PASS. If a scenario fails, debug it: first check whether the failure is in the test or in the harness — do NOT change harness.py/protocol.py/model_client.py/digest.py/serve.py in this call; if you believe a failure is a harness bug, leave that scenario failing, report the evidence precisely, and move on.
+
+Report at the end: per-scenario PASS/FAIL, total runtime, and any harness-bug evidence found (with the exact failing assertion and output).
